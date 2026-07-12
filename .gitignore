@@ -1,0 +1,19 @@
+# Estado local do R/RStudio
+.Rhistory
+.RData
+.Ruserdata
+.Rproj.user/
+
+# Dependências e ferramentas instaladas localmente
+Rlibs/
+TinyTeX/
+PandocData/
+
+# Artefatos intermediários da compilação
+*.aux
+*.log
+*.out
+*.toc
+*.tex
+*.knit.md
+*_files/

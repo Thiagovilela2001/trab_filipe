@@ -1,0 +1,453 @@
+---
+title: "Avaliação: inferência básica com dados reais de Ciência Política"
+author: "SEU NOME"
+date: "12 de julho de 2026"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+fontsize: 11pt
+geometry: margin=2.5cm
+lang: pt-BR
+---
+
+```{r configuracao, include=FALSE}
+if (dir.exists("Rlibs")) {
+  .libPaths(c(normalizePath("Rlibs"), .libPaths()))
+}
+
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  out.width = "85%"
+)
+
+library(readxl)
+library(dplyr)
+library(knitr)
+
+options(scipen = 999)
+```
+
+# Fonte e preparação dos dados
+
+Este relatório utiliza a base disponibilizada por Albrecht e Ribeiro no
+repositório da pesquisa. A base foi acessada em 12 de julho de 2026. O código
+abaixo cria a pasta `dados/` e baixa a planilha automaticamente caso ela ainda
+não esteja disponível localmente.
+
+```{r importar-dados}
+url_dados <- paste0(
+  "https://raw.githubusercontent.com/nayalbrecht/",
+  "burocraciaBR/main/BASE_cargos2.xlsx"
+)
+
+dir.create("dados", showWarnings = FALSE)
+arquivo_dados <- file.path("dados", "BASE_cargos2.xlsx")
+
+if (!file.exists(arquivo_dados)) {
+  download.file(url_dados, arquivo_dados, mode = "wb")
+}
+
+# A sequência "NA" é usada na planilha para representar dados ausentes.
+dados <- read_excel(
+  arquivo_dados,
+  sheet = "BASE_cargos",
+  na = c("", "NA")
+)
+
+codebook <- read_excel(
+  arquivo_dados,
+  sheet = "Codebook",
+  col_names = c("variavel", "definicao")
+)
+```
+
+# 1. Artigo, pergunta e unidade de análise
+
+## Pergunta geral do artigo
+
+O artigo pergunta quais são as características predominantes das pessoas
+nomeadas para cargos de níveis 4 a 6 nas secretarias finalísticas das pastas da
+Agricultura e da Cultura entre 2011 e 2021 e se os perfis e padrões de nomeação
+diferem entre os dois órgãos e também internamente a cada órgão. Entre as
+características examinadas estão a formação educacional, a experiência
+profissional anterior e os vínculos associativos e políticos.
+
+## Unidade de análise
+
+A unidade de análise da base é a **nomeação**, e não a pessoa. De acordo com o
+codebook, `chave` é a chave primária da nomeação, enquanto `id` é o código da
+pessoa. Assim, cada linha representa uma nomeação de uma pessoa para determinado
+cargo e período.
+
+A mesma pessoa pode aparecer mais de uma vez porque pode ter recebido diferentes
+nomeações ao longo do período estudado, inclusive para cargos, órgãos ou períodos
+distintos. As duas pastas comparadas no artigo são o Ministério da Agricultura,
+Pecuária e Abastecimento (`mapa`) e o Ministério da Cultura (`minc`).
+
+# 2. Leitura e validação dos dados
+
+A base contém `r nrow(dados)` linhas e `r ncol(dados)` colunas. Seus nomes de
+variáveis são: `r paste(names(dados), collapse = ", ")`.
+
+```{r observacoes-orgao}
+tab_orgaos <- dados |>
+  count(orgao_sup, name = "Número de observações") |>
+  arrange(desc(`Número de observações`))
+
+kable(
+  tab_orgaos,
+  caption = "Tabela 1 — Número de observações por órgão superior",
+  align = c("l", "r")
+)
+```
+
+A Tabela 1 confirma que a base inclui as três pastas mencionadas no repositório.
+As análises inferenciais seguintes restringem-se a `mapa` e `minc`, conforme o
+enunciado da avaliação.
+
+```{r validacao-variaveis}
+vars_validacao <- c(
+  "exp_adm", "exp_car", "nivel", "instr", "indicacao",
+  "exp_mer", "exp_soc"
+)
+
+tab_validacao <- data.frame(
+  Variável = vars_validacao,
+  Ausentes = sapply(dados[vars_validacao], function(x) sum(is.na(x))),
+  `Valores observados` = sapply(
+    dados[vars_validacao],
+    function(x) paste(sort(unique(x[!is.na(x)])), collapse = ", ")
+  ),
+  check.names = FALSE
+)
+
+kable(
+  tab_validacao,
+  caption = paste(
+    "Tabela 2 — Valores ausentes e valores observados em variáveis",
+    "selecionadas"
+  ),
+  align = c("l", "r", "l")
+)
+```
+
+O codebook define `exp_adm` como binária: 1 indica experiência anterior em
+órgãos da administração pública e 0 indica ausência dessa experiência. Porém,
+a planilha contém três ocorrências de `` `1`` e uma ocorrência do valor 3. As
+três ocorrências com crase foram interpretadas como erros de digitação e
+recodificadas como 1. O valor 3 não possui interpretação no codebook e foi
+transformado em ausente. Essa decisão conserva os casos cujo significado é
+inequívoco e evita atribuir significado a um código inválido.
+
+`nivel` está consistente, pois contém somente 4, 5 e 6. Em `instr`, quase todos
+os valores seguem categorias reconhecíveis de escolaridade, mas há uma ocorrência
+de `graduacao`, que parece ser sinônimo de `superior`; como essa variável não é
+usada nos testes obrigatórios, seu valor original foi preservado. `indicacao`
+contém Lula, Rousseff, Temer e Bolsonaro, valores compatíveis com o período.
+
+Em `exp_car`, além dos códigos 1, 2 e 3 descritos no codebook, aparecem 0 e 5.
+Isso mostra uma inconsistência entre documentação e base. A variável foi mantida
+sem alteração e não é usada nas análises inferenciais deste relatório, pois não
+há informação suficiente para justificar uma recodificação. Os valores ausentes
+das demais variáveis foram mantidos como ausentes e excluídos apenas das análises
+que dependem diretamente de cada variável.
+
+```{r limpeza}
+exp_adm_texto <- trimws(as.character(dados$exp_adm))
+exp_adm_num <- suppressWarnings(
+  as.numeric(sub("^`", "", exp_adm_texto))
+)
+
+dados <- dados |>
+  mutate(
+    exp_adm_bin = ifelse(exp_adm_num %in% c(0, 1), exp_adm_num, NA_real_),
+    nivel_num = suppressWarnings(as.numeric(nivel))
+  )
+
+base_comp <- dados |>
+  filter(orgao_sup %in% c("mapa", "minc"))
+```
+
+# 3. Tabela descritiva: experiência administrativa
+
+Foi criada a variável `exp_adm_bin`, igual a 1 quando a pessoa possuía experiência
+prévia em órgãos da administração pública e igual a 0 quando não possuía. Essa
+operacionalização segue diretamente a definição de `exp_adm` no codebook.
+
+Para cada proporção, foi usado o intervalo de confiança de Wald, baseado na
+aproximação normal:
+
+\[
+\hat p \;\pm\; 1{,}96\sqrt{\frac{\hat p(1-\hat p)}{n}}.
+\]
+
+```{r tabela-experiencia}
+res_exp <- base_comp |>
+  filter(!is.na(exp_adm_bin)) |>
+  group_by(orgao_sup) |>
+  summarise(
+    n = n(),
+    com_experiencia = sum(exp_adm_bin),
+    proporcao = mean(exp_adm_bin),
+    erro_padrao = sqrt(proporcao * (1 - proporcao) / n),
+    limite_inferior = proporcao - qnorm(0.975) * erro_padrao,
+    limite_superior = proporcao + qnorm(0.975) * erro_padrao,
+    margem_erro = qnorm(0.975) * erro_padrao,
+    .groups = "drop"
+  ) |>
+  arrange(match(orgao_sup, c("mapa", "minc")))
+
+tab_exp <- res_exp |>
+  transmute(
+    Pasta = toupper(orgao_sup),
+    `N válido` = n,
+    `Com experiência` = com_experiencia,
+    `Proporção (%)` = round(100 * proporcao, 1),
+    `IC 95% (%)` = sprintf(
+      "[%.1f; %.1f]",
+      100 * limite_inferior,
+      100 * limite_superior
+    ),
+    `Margem de erro (p.p.)` = round(100 * margem_erro, 1)
+  )
+
+kable(
+  tab_exp,
+  caption = paste(
+    "Tabela 3 — Experiência prévia na administração pública por pasta",
+    "(intervalos de 95%)"
+  ),
+  align = c("l", "r", "r", "r", "c", "r")
+)
+```
+
+No MAPA, `r res_exp$com_experiencia[res_exp$orgao_sup == "mapa"]` de
+`r res_exp$n[res_exp$orgao_sup == "mapa"]` nomeações válidas apresentam
+experiência administrativa, correspondendo a
+`r sprintf("%.1f%%", 100 * res_exp$proporcao[res_exp$orgao_sup == "mapa"])`.
+No MinC, são `r res_exp$com_experiencia[res_exp$orgao_sup == "minc"]` de
+`r res_exp$n[res_exp$orgao_sup == "minc"]`, ou
+`r sprintf("%.1f%%", 100 * res_exp$proporcao[res_exp$orgao_sup == "minc"])`.
+
+O intervalo de confiança de 95% expressa a incerteza da estimação: se o mesmo
+procedimento de amostragem e construção do intervalo fosse repetido muitas vezes,
+aproximadamente 95% dos intervalos assim produzidos conteriam a proporção
+populacional correspondente. Para estes dados, os intervalos estimados são de
+aproximadamente 89,7% a 94,3% no MAPA e 84,8% a 91,5% no MinC.
+
+A margem de erro é a distância entre a estimativa pontual e cada limite do
+intervalo: aproximadamente 2,3 pontos percentuais no MAPA e 3,4 pontos
+percentuais no MinC. Portanto, ela resume quanto a estimativa pode variar para
+cima ou para baixo, com 95% de confiança, sob as suposições da aproximação usada.
+
+# 4. Primeiro teste de hipótese bivariado
+
+A hipótese nula é $H_0:p_{MAPA}=p_{MinC}$, isto é, a proporção de nomeações com
+experiência administrativa é igual nas duas pastas. A hipótese alternativa
+bicaudal é $H_A:p_{MAPA}\neq p_{MinC}$.
+
+O teste foi realizado com `prop.test(..., correct = FALSE)`, sem correção de
+continuidade. Ele corresponde ao teste de duas proporções pela aproximação
+normal (o quadrado da estatística (z) equivale à estatística qui-quadrado do
+teste).
+
+```{r teste-experiencia}
+teste_exp <- prop.test(
+  x = res_exp$com_experiencia,
+  n = res_exp$n,
+  alternative = "two.sided",
+  correct = FALSE
+)
+
+dif_exp <- diff(res_exp$proporcao) * -1
+p_exp <- unname(teste_exp$p.value)
+
+tab_teste_exp <- data.frame(
+  `Diferença MAPA - MinC (p.p.)` = round(100 * dif_exp, 2),
+  `Qui-quadrado` = round(unname(teste_exp$statistic), 3),
+  `P-valor` = round(p_exp, 4),
+  Decisão = ifelse(p_exp < 0.05, "Rejeitar H0", "Não rejeitar H0"),
+  check.names = FALSE
+)
+
+kable(
+  tab_teste_exp,
+  caption = "Tabela 4 — Teste de igualdade das proporções de experiência administrativa",
+  align = c("r", "r", "r", "l")
+)
+```
+
+O MAPA apresenta uma proporção estimada cerca de
+`r sprintf("%.1f", 100 * dif_exp)` pontos percentuais maior que a do MinC. O
+p-valor é `r sprintf("%.4f", p_exp)`. Assim, ao nível de significância de 5%,
+**não rejeitamos a hipótese nula**, embora o resultado esteja muito próximo do
+limiar convencional.
+
+Neste contexto, o p-valor significa que, se as proporções populacionais fossem
+realmente iguais e as demais suposições do teste fossem satisfeitas, a
+probabilidade de observar uma diferença amostral pelo menos tão extrema quanto
+a encontrada seria de aproximadamente `r sprintf("%.1f%%", 100 * p_exp)`.
+Ele não é a probabilidade de a hipótese nula ser verdadeira. Os dados sugerem
+maior experiência administrativa no MAPA, mas a evidência não alcança o critério
+de 5% adotado.
+
+# 5. Segundo teste de hipótese bivariado
+
+A variável `alto_nivel` é igual a 1 para cargos de nível 5 ou 6 e igual a 0 para
+cargos de nível 4. Como todos os registros de `nivel` nas duas pastas possuem um
+desses três valores, nenhum caso é excluído nesta comparação.
+
+```{r alto-nivel}
+base_nivel <- base_comp |>
+  filter(nivel_num %in% c(4, 5, 6)) |>
+  mutate(alto_nivel = ifelse(nivel_num %in% c(5, 6), 1, 0))
+
+res_nivel <- base_nivel |>
+  group_by(orgao_sup) |>
+  summarise(
+    n = n(),
+    alto_nivel_n = sum(alto_nivel),
+    proporcao = mean(alto_nivel),
+    erro_padrao = sqrt(proporcao * (1 - proporcao) / n),
+    limite_inferior = proporcao - qnorm(0.975) * erro_padrao,
+    limite_superior = proporcao + qnorm(0.975) * erro_padrao,
+    .groups = "drop"
+  ) |>
+  arrange(match(orgao_sup, c("mapa", "minc")))
+
+tab_nivel <- res_nivel |>
+  transmute(
+    Pasta = toupper(orgao_sup),
+    `N válido` = n,
+    `Cargos de alto nível` = alto_nivel_n,
+    `Proporção (%)` = round(100 * proporcao, 1),
+    `IC 95% (%)` = sprintf(
+      "[%.1f; %.1f]",
+      100 * limite_inferior,
+      100 * limite_superior
+    )
+  )
+
+kable(
+  tab_nivel,
+  caption = paste(
+    "Tabela 5 — Proporção de cargos de alto nível por pasta",
+    "(níveis 5 e 6)"
+  ),
+  align = c("l", "r", "r", "r", "c")
+)
+```
+
+O MinC possui maior proporção de cargos de alto nível:
+`r sprintf("%.1f%%", 100 * res_nivel$proporcao[res_nivel$orgao_sup == "minc"])`,
+contra
+`r sprintf("%.1f%%", 100 * res_nivel$proporcao[res_nivel$orgao_sup == "mapa"])`
+no MAPA.
+
+As hipóteses do segundo teste são $H_0:p_{MAPA}=p_{MinC}$ e
+$H_A:p_{MAPA}\neq p_{MinC}$, agora para a proporção de cargos de níveis 5 e 6.
+
+```{r teste-alto-nivel}
+teste_nivel <- prop.test(
+  x = res_nivel$alto_nivel_n,
+  n = res_nivel$n,
+  alternative = "two.sided",
+  correct = FALSE
+)
+
+dif_nivel <- diff(res_nivel$proporcao) * -1
+p_nivel <- unname(teste_nivel$p.value)
+
+tab_teste_nivel <- data.frame(
+  `Diferença MAPA - MinC (p.p.)` = round(100 * dif_nivel, 2),
+  `Qui-quadrado` = round(unname(teste_nivel$statistic), 3),
+  `P-valor` = round(p_nivel, 4),
+  Decisão = ifelse(p_nivel < 0.05, "Rejeitar H0", "Não rejeitar H0"),
+  check.names = FALSE
+)
+
+kable(
+  tab_teste_nivel,
+  caption = "Tabela 6 — Teste de igualdade das proporções de cargos de alto nível",
+  align = c("r", "r", "r", "l")
+)
+```
+
+O p-valor é `r sprintf("%.4f", p_nivel)`. Ao nível de 5%, rejeitamos a hipótese
+nula de igualdade. Se as proporções populacionais fossem iguais, a probabilidade
+de observar uma diferença pelo menos tão extrema quanto esta seria de cerca de
+`r sprintf("%.1f%%", 100 * p_nivel)`. Os dados, portanto, oferecem evidência de
+que o MinC tem maior proporção de cargos de níveis 5 e 6.
+
+A diferença estimada é de aproximadamente
+`r sprintf("%.1f", abs(100 * dif_nivel))` pontos percentuais em favor do MinC.
+Ela pode ser descrita como pequena a moderada: não é uma distância enorme, mas
+também não parece irrelevante, pois equivale a aproximadamente sete cargos de
+alto nível adicionais a cada cem nomeações.
+
+# 6. Significância estatística e nível de significância
+
+Considerando o primeiro teste, sobre experiência administrativa, o p-valor é
+`r sprintf("%.4f", p_exp)`:
+
+- Com nível de significância de 10%, a conclusão mudaria: como o p-valor é menor
+  que 0,10, rejeitaríamos $H_0$.
+- Com nível de 1%, não rejeitaríamos $H_0$, pois o p-valor é maior que 0,01.
+- Com o nível originalmente adotado, de 5%, também não rejeitamos $H_0$, pois
+  o p-valor é ligeiramente maior que 0,05.
+
+O exercício mostra que a classificação de um resultado como estatisticamente
+significativo depende do nível de significância escolhido antes da análise. Um
+p-valor próximo de um limiar não cria uma separação substantiva brusca entre
+“há diferença” e “não há diferença”. Além disso, significância estatística não
+mede diretamente a importância prática: para avaliar a relevância substantiva,
+é necessário considerar também o tamanho da diferença, os intervalos de
+confiança, o contexto teórico e a qualidade dos dados.
+
+# 7. O que aconteceria se a amostra fosse maior?
+
+Escolho a proporção de experiência administrativa no MAPA. Ela foi estimada em
+`r sprintf("%.1f%%", 100 * res_exp$proporcao[res_exp$orgao_sup == "mapa"])`,
+com (n=`r res_exp$n[res_exp$orgao_sup == "mapa"]`). Seu erro-padrão é:
+
+```{r amostra-maior}
+p_escolhida <- res_exp$proporcao[res_exp$orgao_sup == "mapa"]
+n_original <- res_exp$n[res_exp$orgao_sup == "mapa"]
+ep_original <- sqrt(p_escolhida * (1 - p_escolhida) / n_original)
+ep_dobrado <- sqrt(p_escolhida * (1 - p_escolhida) / (2 * n_original))
+
+tab_amostra <- data.frame(
+  Cenário = c("Amostra observada", "Amostra duas vezes maior"),
+  `Tamanho da amostra` = c(n_original, 2 * n_original),
+  `Erro-padrão` = round(c(ep_original, ep_dobrado), 4),
+  `Margem de erro (p.p.)` = round(
+    100 * qnorm(0.975) * c(ep_original, ep_dobrado),
+    2
+  ),
+  check.names = FALSE
+)
+
+kable(
+  tab_amostra,
+  caption = "Tabela 7 — Efeito aproximado de dobrar o tamanho da amostra",
+  align = c("l", "r", "r", "r")
+)
+```
+
+Mantendo a mesma proporção e dobrando o número de observações, o erro-padrão
+cairia de aproximadamente `r sprintf("%.4f", ep_original)` para
+`r sprintf("%.4f", ep_dobrado)`. Isso ocorre porque o erro-padrão da proporção
+é inversamente proporcional à raiz quadrada de $n$. Ao dobrar $n$, ele é
+multiplicado por $1/\sqrt{2}$, ou aproximadamente 0,707. Portanto, a redução
+seria de cerca de 29,3%, e o intervalo de confiança ficaria mais estreito.
+
+# Referência
+
+ALBRECHT, Nayara F. Macedo de Medeiros; RIBEIRO, Pedro Floriano. Nomeação a
+cargos públicos no Brasil: um estudo comparado das pastas de Agricultura e
+Cultura do Executivo Federal (2011–2021). *Revista Brasileira de Ciência
+Política*, n. 44, 2025. DOI: 10.1590/0103-3352.2025.44.285564.
